@@ -3,8 +3,10 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { expenseSchema } from '../../validators/expenseSchema'
 import { toInputDate } from '../../utils/formatDate'
-import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from '../../utils/constants'
+import { formatCurrency } from '../../utils/formatCurrency'
+import { EXPENSE_CATEGORIES, PAYMENT_METHODS, DEFAULT_UNIT } from '../../utils/constants'
 import Input from '../common/Input'
+import UnitSelect from '../common/UnitSelect'
 import Textarea from '../common/Textarea'
 import Button from '../common/Button'
 import PayerSplit from './PayerSplit'
@@ -22,12 +24,17 @@ export default function ExpenseForm({ defaultValues, crops = [], cropId, onSubmi
           crop: cropId || defaultValues.crop?._id || defaultValues.crop || '',
           // Igual que crop: fundedByCrop también llega poblado si ya tenía valor.
           fundedByCrop: defaultValues.fundedByCrop?._id || defaultValues.fundedByCrop || '',
+          // Cantidad y unidad son opcionales: los gastos viejos no las traen
+          quantity: defaultValues.quantity > 0 ? defaultValues.quantity : '',
+          unit: defaultValues.unit || DEFAULT_UNIT,
         }
       : {
           crop: cropId || '',
           date: toInputDate(new Date()),
           paymentMethod: 'efectivo',
           fundedByCrop: '',
+          quantity: '',
+          unit: DEFAULT_UNIT,
         },
   })
 
@@ -41,14 +48,19 @@ export default function ExpenseForm({ defaultValues, crops = [], cropId, onSubmi
   )
 
   const currentAmount = watch('amount')
+  const currentQuantity = watch('quantity')
+  const currentUnit = watch('unit')
   const currentCrop = watch('crop')
 
   // El cultivo del gasto no puede ser, a la vez, su propio "financiador"
   const fundingOptions = crops.filter((c) => c._id !== currentCrop)
 
   const submitHandler = (data) => {
+    const hasQuantity = Number(data.quantity) > 0
     onSubmit({
       ...data,
+      quantity: hasQuantity ? Number(data.quantity) : null,
+      unit: hasQuantity ? data.unit : '',
       fundedByCrop: data.fundedByCrop || null,
       payers: payers.filter((p) => p.amount > 0),
     })
@@ -106,6 +118,21 @@ export default function ExpenseForm({ defaultValues, crops = [], cropId, onSubmi
         />
 
         <Input
+          label="Cantidad (opcional)" type="number" min="0" step="any" inputMode="decimal"
+          placeholder="Ej: 3"
+          hint="Cuántas unidades compraste, ej: 3 bultos, 2 kilos"
+          error={errors.quantity?.message}
+          {...register('quantity')}
+        />
+
+        <UnitSelect
+          label="Unidad"
+          current={currentUnit}
+          error={errors.unit?.message}
+          {...register('unit')}
+        />
+
+        <Input
           label="Valor ($)" required type="number" min="0" step="1"
           placeholder="0"
           error={errors.amount?.message}
@@ -121,6 +148,12 @@ export default function ExpenseForm({ defaultValues, crops = [], cropId, onSubmi
             {PAYMENT_METHODS.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
         </div>
+
+        {Number(currentQuantity) > 0 && Number(currentAmount) > 0 && (
+          <p className="sm:col-span-2 -mt-2 text-xs text-emerald-300">
+            ≈ {formatCurrency(Number(currentAmount) / Number(currentQuantity))} c/u
+          </p>
+        )}
 
         {fundingOptions.length > 0 && (
           <div className="sm:col-span-2">

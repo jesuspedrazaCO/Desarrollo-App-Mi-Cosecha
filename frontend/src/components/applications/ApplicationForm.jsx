@@ -3,15 +3,16 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus, Trash2 } from 'lucide-react'
 import { applicationSchema } from '../../validators/applicationSchema'
 import { toInputDate } from '../../utils/formatDate'
-import { APPLICATION_TYPES, APPLICATION_UNIT_SUGGESTIONS, TANK_UNIT_SUGGESTIONS } from '../../utils/constants'
+import { APPLICATION_TYPES, DEFAULT_UNIT, TANK_UNIT_GROUPS } from '../../utils/constants'
 import Input from '../common/Input'
 import Select from '../common/Select'
+import UnitSelect from '../common/UnitSelect'
 import Textarea from '../common/Textarea'
 import Button from '../common/Button'
 
 const fmt = (n) => Number(n).toLocaleString('es-CO', { maximumFractionDigits: 2 })
 
-const buildEmptyItem = () => ({ product: '', quantity: '', unit: 'bultos' })
+const buildEmptyItem = () => ({ product: '', quantity: '', unit: DEFAULT_UNIT })
 
 function buildDefaultValues(defaultValues, cropId) {
   if (!defaultValues) {
@@ -42,7 +43,7 @@ function buildDefaultValues(defaultValues, cropId) {
     : [{
         product: defaultValues.product || '',
         quantity: defaultValues.quantity || '',
-        unit: defaultValues.unit || 'bultos',
+        unit: defaultValues.unit || DEFAULT_UNIT,
       }]
 
   return {
@@ -126,10 +127,10 @@ export default function ApplicationForm({ defaultValues, crops = [], cropId, onS
           error={errors.tankVolume?.message}
           {...register('tankVolume')}
         />
-        <Input
+        <UnitSelect
           label="Unidad de la caneca"
-          list="tank-unit-suggestions"
-          placeholder="L"
+          groups={TANK_UNIT_GROUPS}
+          current={watched.tankUnit}
           error={errors.tankUnit?.message}
           {...register('tankUnit')}
         />
@@ -204,10 +205,9 @@ export default function ApplicationForm({ defaultValues, crops = [], cropId, onS
                       error={errors.items?.[index]?.quantity?.message}
                       {...register(`items.${index}.quantity`)}
                     />
-                    <Input
+                    <UnitSelect
                       label="Unidad"
-                      list="application-unit-suggestions"
-                      placeholder="Ej: ml"
+                      current={watched.items?.[index]?.unit}
                       error={errors.items?.[index]?.unit?.message}
                       {...register(`items.${index}.unit`)}
                     />
@@ -237,12 +237,6 @@ export default function ApplicationForm({ defaultValues, crops = [], cropId, onS
           ))}
         </div>
 
-        <datalist id="application-unit-suggestions">
-          {APPLICATION_UNIT_SUGGESTIONS.map(u => <option key={u} value={u} />)}
-        </datalist>
-        <datalist id="tank-unit-suggestions">
-          {TANK_UNIT_SUGGESTIONS.map(u => <option key={u} value={u} />)}
-        </datalist>
       </div>
 
       {multi && (

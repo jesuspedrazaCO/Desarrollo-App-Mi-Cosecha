@@ -66,6 +66,56 @@ export const APPLICATION_UNIT_SUGGESTIONS = ['bultos', 'kg', 'litros', 'ml', 'g'
 // Sugerencias de unidad para el volumen del tanque/caneca usado al fumigar/regar.
 export const TANK_UNIT_SUGGESTIONS = ['L', 'galones', 'm3']
 
+// Unidades de medida para las listas desplegables (insumos aplicados y cantidad de un gasto).
+// "value" es lo que se guarda; los valores coinciden con las sugerencias que ya existían
+// (bultos, kg, litros, ml, g, unidades) para que los registros viejos sigan encajando.
+export const DEFAULT_UNIT = 'bultos'
+export const UNIT_GROUPS = [
+  {
+    label: 'Peso',
+    units: [
+      { value: 'kg', label: 'Kilogramos (kg)' },
+      { value: 'g', label: 'Gramos (g)' },
+      { value: 'lb', label: 'Libras (lb)' },
+      { value: 'arrobas', label: 'Arrobas' },
+      { value: 'toneladas', label: 'Toneladas (t)' },
+    ],
+  },
+  {
+    label: 'Volumen',
+    units: [
+      { value: 'litros', label: 'Litros (L)' },
+      { value: 'ml', label: 'Mililitros (mL)' },
+      { value: 'galones', label: 'Galones' },
+    ],
+  },
+  {
+    label: 'Empaque y conteo',
+    units: [
+      { value: 'bultos', label: 'Bultos' },
+      { value: 'sacos', label: 'Sacos' },
+      { value: 'cajas', label: 'Cajas' },
+      { value: 'paquetes', label: 'Paquetes' },
+      { value: 'bolsas', label: 'Bolsas' },
+      { value: 'frascos', label: 'Frascos' },
+      { value: 'rollos', label: 'Rollos' },
+      { value: 'unidades', label: 'Unidades' },
+      { value: 'metros', label: 'Metros (m)' },
+    ],
+  },
+]
+
+// Volumen de la caneca/tanque (sin título de grupo: son solo tres)
+export const TANK_UNIT_GROUPS = [
+  {
+    units: [
+      { value: 'L', label: 'Litros (L)' },
+      { value: 'galones', label: 'Galones' },
+      { value: 'm3', label: 'Metros cúbicos (m³)' },
+    ],
+  },
+]
+
 // Estos íconos se renderizan dentro de <Badge> (JSX normal), por eso sí
 // pueden ser componentes de lucide-react en vez de emoji.
 export const EVENT_TYPES = {

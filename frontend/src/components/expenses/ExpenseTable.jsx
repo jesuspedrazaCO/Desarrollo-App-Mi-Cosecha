@@ -16,6 +16,14 @@ const payersLabel = (payers = []) => {
   return list.map((p) => `${p.name} (${formatCurrency(p.amount)})`).join(' · ')
 }
 
+// Cantidad comprada (ej: "3 bultos"). Los gastos sin cantidad no muestran esta línea.
+const quantityLabel = (e) => {
+  if (!(e.quantity > 0)) return ''
+  const qty = Number(e.quantity).toLocaleString('es-CO', { maximumFractionDigits: 2 })
+  const price = e.unitPrice > 0 ? ` · ${formatCurrency(e.unitPrice)} c/u` : ''
+  return `📦 ${qty} ${e.unit || ''}${price}`.trim()
+}
+
 export default function ExpenseTable({ expenses, loading, onEdit, onDelete }) {
   const getCategoryInfo = (key) =>
     EXPENSE_CATEGORIES.find(c => c.value === key) || { label: key, icon: '📦' }
@@ -42,6 +50,9 @@ export default function ExpenseTable({ expenses, loading, onEdit, onDelete }) {
       render: (e) => (
         <div>
           <span className="text-sm text-white/80 line-clamp-1">{e.description}</span>
+          {quantityLabel(e) && (
+            <div className="text-[11px] text-white/55 mt-0.5">{quantityLabel(e)}</div>
+          )}
           {e.paymentStatus === 'pendiente' && (
             <div className="mt-0.5"><Badge color="amber">⏳ Por pagar{e.supplier ? ` · ${e.supplier}` : ''}</Badge></div>
           )}

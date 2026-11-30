@@ -39,6 +39,21 @@ const buildItemFields = (item) => {
   return { quantity: null, unitPrice: null, unit: '', amount };
 };
 
+// Cantidad y unidad de un gasto normal (opcionales). Si viene cantidad, el precio unitario se calcula
+// aquí (valor ÷ cantidad), así cantidad × precio siempre cuadra con el valor. Sin cantidad quedan vacíos.
+const quantityFields = (body) => {
+  const quantity = Number(body.quantity);
+  const amount = Number(body.amount);
+  if (quantity > 0 && amount > 0) {
+    return {
+      quantity,
+      unit: String(body.unit || '').trim().slice(0, 20) || 'unidad',
+      unitPrice: roundMoney(amount / quantity),
+    };
+  }
+  return { quantity: null, unit: '', unitPrice: null };
+};
+
 // Ids de cultivo que menciona un producto (cultivo único o reparto entre varios)
 const itemCropIds = (item) =>
   (Array.isArray(item.allocations) && item.allocations.length
@@ -181,7 +196,7 @@ const createExpense = async (req, res, next) => {
       if (!fundingCrop) return res.status(404).json({ message: 'El cultivo de origen de la plata no existe.' });
     }
 
-    const expense = await Expense.create({ ...req.body, fundedByCrop, owner: req.user._id });
+    const expense = await Expense.create({ ...req.body, ...quantityFields(req.body), fundedByCrop, owner: req.user._id });
     await expense.populate('crop', 'name type');
     await expense.populate('fundedByCrop', 'name type');
     await expense.populate('payers.contributor', 'name');
@@ -211,7 +226,11 @@ const updateExpense = async (req, res, next) => {
 
     // Si el gasto tiene cantidad y se cambia el valor total, el precio unitario se ajusta
     // para que cantidad × precio siga cuadrando con el valor.
-    if (req.body.amount !== undefined) {
+    // Si el formulario manda cantidad (aunque sea vacía), se guarda con su precio unitario calculado.
+    // Si no la manda (clientes viejos), queda el comportamiento de siempre.
+    if ('quantity' in req.body) {
+      Object.assign(updateData, quantityFields(req.body));
+    } else if (req.body.amount !== undefined) {
       const current = await Expense.findOne({ _id: req.params.id, owner: req.user._id }).select('amount quantity');
       if (current && current.quantity > 0 && Number(req.body.amount) !== current.amount) {
         updateData.unitPrice = roundMoney(Number(req.body.amount) / current.quantity);
