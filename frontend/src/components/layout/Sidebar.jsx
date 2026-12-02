@@ -55,13 +55,12 @@ const navGroups = [
 export default function Sidebar({ isOpen, onClose }) {
   const { user, isViewer, isEditor, isAdmin } = useAuth()
 
-  // Scooby guarda conversaciones, así que los lectores no lo usan; "Miembros" es solo del administrador
+  // "Miembros" es solo del administrador
   const visibleGroups = navGroups
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => {
         if (item.adminOnly && !isAdmin) return false
-        if (item.to === '/asistente' && isViewer) return false
         return true
       }),
     }))

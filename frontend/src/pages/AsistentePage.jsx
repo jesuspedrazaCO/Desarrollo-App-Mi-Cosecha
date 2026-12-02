@@ -2,8 +2,9 @@ import { useState, useRef, useEffect } from 'react'
 import { Send, RotateCcw, Camera, X } from 'lucide-react'
 import { useAssistantChat } from '../hooks/useAssistantChat'
 import { Skeleton } from '../components/common/Skeleton'
+import ChatText from '../components/assistant/ChatText'
 export default function AssistantChat() {
-  const { conversation, loading, sending, send, newChat } = useAssistantChat()
+  const { conversation, loading, sending, error, send, retry, dismissError, newChat } = useAssistantChat()
   const [input, setInput] = useState('')
   const [selectedImage, setSelectedImage] = useState(null)
   const [previewUrl, setPreviewUrl] = useState(null)
@@ -91,13 +92,13 @@ export default function AssistantChat() {
               <img src="/scooby.jpeg" alt="Scooby" className="w-6 h-6 rounded-full object-cover flex-shrink-0" />
             )}
             <div
-              className="max-w-[85%] sm:max-w-[80%] rounded-xl px-3 py-2 text-sm break-words whitespace-pre-wrap"
+              className={`max-w-[85%] sm:max-w-[80%] rounded-xl px-3 py-2 text-sm break-words ${m.role === 'user' ? 'whitespace-pre-wrap' : ''}`}
               style={{
                 background: m.role === 'user' ? '#1a6e3c' : 'rgba(255,255,255,0.1)',
                 color: 'white',
               }}
             >
-              {m.content}
+              {m.role === 'assistant' ? <ChatText text={m.content} /> : m.content}
             </div>
           </div>
         ))}
@@ -116,6 +117,21 @@ export default function AssistantChat() {
 
         <div ref={bottomRef} />
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="mt-3 flex-shrink-0 rounded-xl px-3 py-2.5 text-xs"
+          style={{ background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.30)', color: 'rgba(253,230,138,0.95)' }}
+        >
+          <p>{error.message}</p>
+          {error.detail && <p className="mt-1 text-[11px] text-white/55 break-words">Detalle técnico: {error.detail}</p>}
+          <div className="mt-2 flex gap-4">
+            <button type="button" onClick={retry} disabled={sending} className="font-semibold underline disabled:opacity-40">Reintentar</button>
+            <button type="button" onClick={dismissError} className="text-white/55 hover:text-white">Cerrar</button>
+          </div>
+        </div>
+      )}
 
       {previewUrl && (
         <div className="flex items-center gap-2 mt-3 flex-shrink-0 rounded-xl p-2" style={{ background: 'rgba(255,255,255,0.08)' }}>

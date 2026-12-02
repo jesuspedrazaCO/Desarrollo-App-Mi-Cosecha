@@ -2,38 +2,136 @@ import { GoogleGenAI } from '@google/genai'
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
 
-const MAX_RETRIES = 3
+// Modelo principal y modelo de respaldo. En Gemini los límites de uso se cuentan por modelo, así que si
+// el principal agota su cupo gratuito o está saturado, el de respaldo todavía puede responder.
+// Se pueden cambiar desde las variables de entorno de Render (GEMINI_MODEL y GEMINI_FALLBACK_MODEL).
+const PRIMARY_MODEL = process.env.GEMINI_MODEL || 'gemini-flash-latest'
+const FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-flash-lite-latest'
+
+const MAX_ATTEMPTS_PER_MODEL = 2
 const RETRY_DELAY_MS = 1500
+const MAX_HISTORY_MESSAGES = 20
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const isRetryableError = (err) => {
-  const msg = (err?.message || '').toLowerCase()
-  return msg.includes('503') || msg.includes('unavailable') || msg.includes('overloaded') || msg.includes('high demand')
+// ── Errores ──────────────────────────────────────────────────────────────────
+// Antes cualquier fallo se mostraba como "servicio muy solicitado", aunque fuera otra cosa (cupo gratuito
+// agotado, llave inválida, respuesta vacía...). Ahora se distingue cada caso y se le dice la verdad a la persona.
+
+const FAILURE_MESSAGES = {
+  quota: {
+    code: 'AI_QUOTA',
+    text: 'Scooby ya gastó las consultas gratuitas de IA por ahora 🙏 Se renuevan cada día: intenta más tarde o mañana.',
+  },
+  overloaded: {
+    code: 'AI_OVERLOADED',
+    text: 'Justo ahora el servicio de IA está muy solicitado 🙏 Dame un par de minutos y vuelve a intentar.',
+  },
+  other: {
+    code: 'AI_ERROR',
+    text: 'Scooby tuvo un problema para responder. Ya quedó registrado para revisarlo; intenta de nuevo en un momento.',
+  },
 }
 
-const FRIENDLY_UNAVAILABLE_MESSAGE =
-  'Uy, justo ahora el servicio de IA está muy solicitado 🙏 (al ser un plan gratuito, a veces pasa en horas pico). ' +
-  'Ya lo intenté varias veces sin suerte — dame un par de minutos y vuelve a preguntarme, seguro ya estará disponible. ' +
-  '¡Gracias por la paciencia mientras seguimos mejorando esto!'
-
-const sendWithRetry = async (chat, parts) => {
-  let lastError
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    try {
-      return await chat.sendMessage({ message: parts })
-    } catch (err) {
-      lastError = err
-      if (attempt < MAX_RETRIES && isRetryableError(err)) {
-        await sleep(RETRY_DELAY_MS * attempt)
-        continue
-      }
-      break
-    }
+// Error ya "traducido": trae un mensaje para la persona y, aparte, el detalle técnico (solo lo ve el administrador).
+export class AssistantAIError extends Error {
+  constructor(code, message, detail) {
+    super(message)
+    this.name = 'AssistantAIError'
+    this.code = code // AI_QUOTA | AI_OVERLOADED | AI_ERROR
+    this.detail = detail
   }
-  throw lastError
 }
 
+class EmptyReplyError extends Error {}
+
+// El SDK entrega el error con "status" (código HTTP) y, muchas veces, el mensaje como un JSON de Google
+const describeError = (err) => {
+  let status = Number(err?.status ?? err?.code) || null
+  let apiStatus = ''
+  let message = String(err?.message || err || '')
+  try {
+    const parsed = JSON.parse(message)
+    if (parsed?.error) {
+      status = Number(parsed.error.code) || status
+      apiStatus = String(parsed.error.status || '')
+      message = String(parsed.error.message || message)
+    }
+  } catch {
+    /* el mensaje no era JSON: se usa tal cual */
+  }
+  return { status, apiStatus, message }
+}
+
+const classifyError = ({ status, apiStatus, message }, isEmpty) => {
+  if (isEmpty) return 'empty'
+  const text = `${apiStatus} ${message}`.toLowerCase()
+  if (status === 429 || /resource_exhausted|quota|rate limit|too many requests/.test(text)) return 'quota'
+  if ([500, 502, 503, 504].includes(status) || /unavailable|overloaded|high demand|deadline/.test(text)) return 'overloaded'
+  if (!status && /fetch failed|econnreset|etimedout|enotfound|network|socket/.test(text)) return 'network'
+  if (status === 401 || status === 403 || /api key|permission_denied|unauthenticated/.test(text)) return 'auth'
+  if (status === 404 || /not found|not supported/.test(text)) return 'model'
+  if (status === 400) return 'bad_request'
+  return 'unknown'
+}
+
+// Reintentar el mismo modelo solo tiene sentido si el fallo es pasajero
+const RETRY_SAME_MODEL = new Set(['overloaded', 'network'])
+// Pasar al modelo de respaldo sirve cuando el problema es del modelo (cupo, saturación, no existe, respuesta vacía),
+// no cuando es de la llave o de la petición (fallaría igual).
+const TRY_FALLBACK = new Set(['quota', 'overloaded', 'network', 'empty', 'model'])
+
+// Detalle técnico corto, sin llaves ni datos sensibles
+const briefOf = (model, { status, apiStatus, message }) => {
+  const head = [status, apiStatus].filter(Boolean).join(' ')
+  return `${model}: ${[head, message].filter(Boolean).join(' · ')}`
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[llave oculta]')
+    .replace(/\s+/g, ' ')
+    .slice(0, 240)
+}
+
+const buildFailure = (failures) => {
+  const kinds = failures.map((f) => f.kind)
+  const bucket = kinds.includes('quota')
+    ? 'quota'
+    : kinds.some((k) => k === 'overloaded' || k === 'network')
+      ? 'overloaded'
+      : 'other'
+  const { code, text } = FAILURE_MESSAGES[bucket]
+  return new AssistantAIError(code, text, failures.map((f) => f.brief).join(' | '))
+}
+
+// ── Historial ────────────────────────────────────────────────────────────────
+// Respuestas de error que versiones anteriores guardaron en la conversación como si fueran de Scooby.
+const LEGACY_FAILURE_PREFIX = 'Uy, justo ahora el servicio de IA está muy solicitado'
+
+// Quita esas respuestas junto con la pregunta que quedó sin contestar, para que no se vean ni se le reenvíen a la IA.
+export const dropFailedTurns = (messages = []) => {
+  const kept = []
+  for (const m of messages) {
+    if (m.role === 'assistant' && String(m.content || '').startsWith(LEGACY_FAILURE_PREFIX)) {
+      if (kept.length && kept[kept.length - 1].role === 'user') kept.pop()
+      continue
+    }
+    kept.push(m)
+  }
+  return kept
+}
+
+// Los últimos mensajes, sin respuestas fallidas y empezando siempre por un mensaje de la persona
+export const prepareHistory = (messages = []) => {
+  const recent = dropFailedTurns(messages).slice(-MAX_HISTORY_MESSAGES)
+  while (recent.length && recent[0].role !== 'user') recent.shift()
+  return recent
+}
+
+const toGeminiHistory = (history) =>
+  history.map((m) => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }],
+  }))
+
+// ── Prompt ───────────────────────────────────────────────────────────────────
 const buildWeatherSection = (weather) => {
   if (!weather) {
     return 'No hay ubicación de finca configurada, así que no tienes datos de clima. Si el agricultor pregunta sobre el clima, sugiérele configurar la ubicación de su finca para poder darle ese dato.'
@@ -48,15 +146,28 @@ const buildApplicationsSection = (applicationsContext) => {
   if (!applicationsContext || applicationsContext.length === 0) {
     return 'El agricultor aún no ha registrado insumos ni aplicaciones (abonos, fumigaciones) en la app. Si pregunta qué le ha aplicado a un cultivo, dile que todavía no hay registros y sugiérele anotarlos en la pestaña "Insumos" de cada cultivo.'
   }
-  return JSON.stringify(applicationsContext, null, 2)
+  return JSON.stringify(applicationsContext)
 }
 
-const buildSystemPrompt = (financialData, cropsContext, weather, applicationsContext) => `
+const buildCalendarSection = (calendarContext) =>
+  !calendarContext || calendarContext.length === 0
+    ? 'No hay eventos próximos en el calendario.'
+    : JSON.stringify(calendarContext)
+
+const buildMarketSection = (marketContext) =>
+  !marketContext || marketContext.length === 0
+    ? 'No hay precios de mercado guardados para los cultivos activos del agricultor.'
+    : JSON.stringify(marketContext)
+
+const buildSystemPrompt = ({ financialData, cropsContext, weather, applicationsContext, calendarContext, marketContext, today }) => `
 Te llamas Scooby, el asistente virtual de AgroFinanzas: un ayudante cercano y práctico para pequeños
 productores agrícolas de Colombia. Hablas en español, con un tono amigable y sencillo — como
 alguien de confianza que pasa por la finca a ayudar, no como un manual técnico ni un chatbot
 corporativo. Puedes ayudar con DOS tipos de temas, y respondes al que corresponda según lo que
 te pregunten, sin que el usuario tenga que aclarar cuál es cuál:
+
+Hoy es ${today} (hora de Colombia). Usa esta fecha para entender "hoy", "esta semana", "este mes" y para
+calcular hace cuánto pasó algo.
 
 ═══ 1. TEMAS AGRONÓMICOS (cultivos, plagas, fertilización, clima) ═══
 - Diagnosticar posibles plagas o enfermedades a partir de síntomas descritos, o a partir de una
@@ -93,6 +204,15 @@ te pregunten, sin que el usuario tenga que aclarar cuál es cuál:
 - Si detectas algo preocupante en los números (pérdidas, gastos altos en una categoría), puedes
   mencionarlo aunque no te lo pregunten directamente.
 - No inventes cifras que no estén en los datos.
+- Los totales de los datos (por cultivo, por categoría y por mes) suman TODOS los registros del
+  agricultor, no solo los recientes. Los datos "PorMes" cubren los últimos 6 meses.
+- "porPagar" son compras que todavía no se han pagado (con proveedor y fecha límite): úsalo para
+  decirle qué debe pagar y qué está vencido.
+- "aportantes" dice cuánta plata ha puesto cada persona (en total y por cultivo).
+- "comprasConCantidad" trae cantidad, unidad y precio por unidad de compras recientes: úsalo para
+  hablar de costo por bulto, kilo, etc. "gastosRecientes" son los últimos gastos registrados.
+- Si te preguntan por precios del mercado, usa SOLO los precios de mercado que aparecen abajo
+  (Centroabastos Bucaramanga) y menciona su fecha de actualización.
 
 ═══ Reglas generales ═══
 - Si te preguntan algo que mezcla ambos temas (ej: "¿me conviene fumigar con lo que llevo
@@ -100,33 +220,50 @@ te pregunten, sin que el usuario tenga que aclarar cuál es cuál:
 - Si te preguntan algo totalmente fuera de estos temas, dilo con amabilidad y redirige la
   conversación hacia cómo puedes ayudar.
 - No inventes nombres de productos comerciales específicos que no estés seguro que existan.
+- FORMATO: escribe en texto plano, sin markdown: nada de **negritas**, #títulos ni tablas. Si
+  necesitas una lista, usa líneas que empiecen con "- ". El agricultor te lee desde el celular:
+  sé breve (unas 120 palabras como máximo) salvo que te pidan más detalle. Escribe los pesos con
+  puntos de miles (ej: $1.250.000).
 
 ── Cultivos registrados por este agricultor ──
-${JSON.stringify(cropsContext, null, 2)}
+${JSON.stringify(cropsContext)}
 
 ── ${buildWeatherSection(weather)} ──
 
 ── Insumos y aplicaciones registradas por el agricultor ──
 ${buildApplicationsSection(applicationsContext)}
 
+── Eventos próximos del calendario ──
+${buildCalendarSection(calendarContext)}
+
+── Precios de mercado de los cultivos activos (Centroabastos Bucaramanga) ──
+${buildMarketSection(marketContext)}
+
 ── Datos financieros actuales del agricultor ──
-${JSON.stringify(financialData, null, 2)}
+${JSON.stringify(financialData)}
 `
 
-const toGeminiHistory = (history) =>
-  history.map((m) => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }],
-  }))
+// ── Envío ────────────────────────────────────────────────────────────────────
+const askModel = async (model, systemInstruction, history, parts) => {
+  // Se crea un chat nuevo en cada intento para no arrastrar estado de un intento fallido
+  const chat = ai.chats.create({ model, config: { systemInstruction }, history })
+  const response = await chat.sendMessage({ message: parts })
+  const text = (response?.text || '').trim()
+  if (!text) {
+    const reason = response?.promptFeedback?.blockReason || response?.candidates?.[0]?.finishReason || 'sin texto'
+    throw new EmptyReplyError(`La IA respondió vacío (${reason})`)
+  }
+  return text
+}
 
-export const sendAssistantMessage = async ({ financialData, cropsContext, applicationsContext, weather, history, newMessage, imageBase64, imageMimeType }) => {
-  const chat = ai.chats.create({
-    model: 'gemini-flash-latest',
-    config: {
-      systemInstruction: buildSystemPrompt(financialData, cropsContext, weather, applicationsContext),
-    },
-    history: toGeminiHistory(history),
+export const sendAssistantMessage = async ({
+  financialData, cropsContext, applicationsContext, calendarContext, marketContext, weather, today,
+  history, newMessage, imageBase64, imageMimeType,
+}) => {
+  const systemInstruction = buildSystemPrompt({
+    financialData, cropsContext, weather, applicationsContext, calendarContext, marketContext, today,
   })
+  const geminiHistory = toGeminiHistory(prepareHistory(history))
 
   const parts = []
   if (newMessage?.trim()) parts.push({ text: newMessage })
@@ -134,11 +271,28 @@ export const sendAssistantMessage = async ({ financialData, cropsContext, applic
     parts.push({ inlineData: { mimeType: imageMimeType, data: imageBase64 } })
   }
 
-  try {
-    const response = await sendWithRetry(chat, parts)
-    return response.text.trim()
-  } catch (err) {
-    console.error('Gemini falló tras varios intentos (asistente):', err.message)
-    return FRIENDLY_UNAVAILABLE_MESSAGE
+  const models = [...new Set([PRIMARY_MODEL, FALLBACK_MODEL].filter(Boolean))]
+  const failures = []
+
+  for (const model of models) {
+    let lastKind = null
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt++) {
+      try {
+        return await askModel(model, systemInstruction, geminiHistory, parts)
+      } catch (err) {
+        const info = describeError(err)
+        lastKind = classifyError(info, err instanceof EmptyReplyError)
+        console.error(`Gemini (${model}) falló [${lastKind}] intento ${attempt}/${MAX_ATTEMPTS_PER_MODEL}: ${info.status ?? ''} ${info.apiStatus} ${info.message}`.slice(0, 600))
+        if (RETRY_SAME_MODEL.has(lastKind) && attempt < MAX_ATTEMPTS_PER_MODEL) {
+          await sleep(RETRY_DELAY_MS)
+          continue
+        }
+        failures.push({ kind: lastKind, brief: briefOf(model, info) })
+        break
+      }
+    }
+    if (!TRY_FALLBACK.has(lastKind)) break
   }
+
+  throw buildFailure(failures)
 }
