@@ -12,6 +12,12 @@ const checkEnv = () => {
     if (!process.env.MONGO_URI) warnings.push('MONGO_URI no está definida.');
   }
   warnings.forEach((w) => console.error(`⚠️  SEGURIDAD: ${w}`));
+
+  // Notificaciones al celular (no son de seguridad, solo avisan qué falta para que funcionen)
+  if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
+    console.warn('ℹ️  Notificaciones desactivadas: faltan VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY.');
+  }
+  if (!process.env.CRON_SECRET) console.warn('ℹ️  CRON_SECRET no está definida: los avisos automáticos no se enviarán.');
 };
 
 module.exports = checkEnv;

@@ -35,6 +35,8 @@ export default defineConfig({
         // La API y las imágenes subidas NUNCA se sirven desde la caché del service worker
         navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
         cleanupOutdatedCaches: true,
+        // Recibe y muestra las notificaciones push (el código está en public/push-sw.js)
+        importScripts: ['push-sw.js'],
         runtimeCaching: [
           {
             // Tipografías de Google: se guardan para que la app se vea igual sin internet

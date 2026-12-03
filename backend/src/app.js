@@ -25,6 +25,7 @@ import marketPriceRoutes from './routes/marketPriceRoutes.js';
 import contributorRoutes from './routes/contributorRoutes.js'
 import assistantRoutes from './routes/assistantRoutes.js';
 import memberRoutes from './routes/memberRoutes.js';
+import notificationRoutes from './routes/notificationRoutes.js';
 
 
 // Middlewares locales (También con .js)
@@ -135,6 +136,7 @@ app.use('/api/planting-plots', plantingPlotRoutes);
 app.use('/api/contributors', contributorRoutes)
 app.use('/api/assistant', assistantRoutes);
 app.use('/api/members', memberRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 app.get('/api/health', (req, res) => res.json({ status: 'OK', message: 'Servidor funcionando correctamente' }));
 

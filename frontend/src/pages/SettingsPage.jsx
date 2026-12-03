@@ -6,6 +6,7 @@ import Input from '../components/common/Input'
 import { compressImage } from '../utils/imageCompress'
 import Button from '../components/common/Button'
 import InstallAppCard from '../components/common/InstallAppCard'
+import NotificationsCard from '../components/settings/NotificationsCard'
 import toast from 'react-hot-toast'
 import api from '../services/api'
 
@@ -117,6 +118,8 @@ export default function SettingsPage() {
       </div>
 
       <InstallAppCard />
+
+      <NotificationsCard />
 
       {/* Formulario */}
       <div className="rounded-3xl p-6"
